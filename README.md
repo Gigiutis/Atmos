@@ -31,7 +31,9 @@ Hold **BOOTSEL** while connecting the Pico by USB, then copy `atmos.uf2` to the 
 
 ## Phone notifications
 
-The optional `wifi` feature alerts when temperature leaves 18–28 °C or humidity leaves 30–65% RH. Change those limits in `src/wifi.rs`. Atmos sends one alert per change in the out-of-range conditions and rearms once readings return to range. Your Windows PC runs the relay and must be on the same local network as the Pico. The relay forwards messages to ntfy over HTTPS.
+With the optional `wifi` feature, Atmos sends a phone report every 10 minutes with temperature, absolute atmospheric pressure, and relative humidity when supported. Reports suggest turning on the AC above 33 °C, turning on the heater below 25 °C, using a humidifier below 30% RH, or using a dehumidifier above 65% RH. At the limits, readings count as in range. Pressure is reported for reference since local pressure varies with altitude and weather.
+
+Atmos also sends an immediate alert when the out-of-range conditions change and rearms when readings return to range. A report and an alert due on the same reading are combined. If a report is overdue after an outage, Atmos sends the latest readings once connectivity returns. Your Windows PC runs the relay and must be on the same local network as the Pico. The relay forwards messages to ntfy over HTTPS.
 
 1. Install the ntfy app on your phone and subscribe to an ntfy.sh topic. Prefer an access-controlled topic if your account supports it. Public ntfy.sh topics can be read by anyone who knows the name, so use a long random topic name and keep it private if you use a public topic.
 2. Run `ipconfig` on Windows and find the IPv4 address for your Wi-Fi adapter.

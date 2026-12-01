@@ -12,23 +12,28 @@ use embassy_rp::{
     pio::{InterruptHandler, Pio},
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
 use static_cell::StaticCell;
 
 use crate::sensor::Reading;
 
 const PORT: u16 = 8765;
+const REPORT_INTERVAL: Duration = Duration::from_secs(600);
 
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => InterruptHandler<PIO0>;
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>;
 });
 
-static SAMPLE: Signal<CriticalSectionRawMutex, (f32, Option<f32>)> = Signal::new();
+static SAMPLE: Signal<CriticalSectionRawMutex, (f32, f32, Option<f32>)> = Signal::new();
 
 pub fn observe(reading: &Reading) {
-    SAMPLE.signal((reading.temperature_c, reading.humidity));
+    SAMPLE.signal((
+        reading.temperature_c,
+        reading.pressure_hpa,
+        reading.humidity,
+    ));
 }
 
 #[embassy_executor::task]
@@ -104,6 +109,7 @@ pub async fn run(
     spawner.spawn(net_task(runner).unwrap());
 
     let mut sent = (0, 0);
+    let mut next_report = Instant::now() + REPORT_INTERVAL;
     loop {
         if !stack.is_link_up() {
             if control
@@ -123,30 +129,77 @@ pub async fn run(
         {
             continue;
         }
-        let (temperature, humidity) = SAMPLE.wait().await;
+        let (temperature, pressure, humidity) = SAMPLE.wait().await;
         let zone = (
-            range(temperature, 18.0, 28.0),
+            range(temperature, 25.0, 33.0),
             humidity.map_or(0, |value| range(value, 30.0, 65.0)),
         );
         if zone == (0, 0) {
             sent = zone;
-        } else if zone != sent {
-            let mut message = String::<128>::new();
-            let _ = write!(message, "Atmos: {temperature:.1} C");
-            if let Some(value) = humidity {
-                let _ = write!(message, ", {value:.1}% RH");
+        }
+
+        let now = Instant::now();
+        let report_due = now >= next_report;
+        if !report_due && zone == sent {
+            continue;
+        }
+
+        let message = notification(report_due, zone, temperature, pressure, humidity);
+        if matches!(
+            with_timeout(Duration::from_secs(5), post(stack, ip, token, &message)).await,
+            Ok(Ok(()))
+        ) {
+            sent = zone;
+            if report_due {
+                // Keep the ten-minute cadence and skip slots missed while offline.
+                let late = (now - next_report).as_ticks() % REPORT_INTERVAL.as_ticks();
+                next_report = now + (REPORT_INTERVAL - Duration::from_ticks(late));
             }
-            let _ = message.push_str(" (outside configured range)");
-            if matches!(
-                with_timeout(Duration::from_secs(5), post(stack, ip, token, &message)).await,
-                Ok(Ok(()))
-            ) {
-                sent = zone;
-            } else {
-                Timer::after_secs(10).await;
-            }
+        } else {
+            Timer::after_secs(10).await;
         }
     }
+}
+
+fn notification(
+    report_due: bool,
+    zone: (i8, i8),
+    temperature: f32,
+    pressure: f32,
+    humidity: Option<f32>,
+) -> String<128> {
+    let mut message = String::new();
+    let heading = if report_due {
+        "10-min report"
+    } else {
+        "Range alert"
+    };
+    let _ = write!(
+        message,
+        "{heading}\n{temperature:.1} C | {pressure:.1} hPa | "
+    );
+    if let Some(value) = humidity {
+        let _ = write!(message, "{value:.1}% RH");
+    } else {
+        let _ = message.push_str("RH unavailable");
+    }
+
+    let temperature_tip = match zone.0 {
+        -1 => "\nCold: turn on the heater.",
+        1 => "\nHot: turn on the AC.",
+        _ => "",
+    };
+    let humidity_tip = match zone.1 {
+        -1 => "\nDry: use a humidifier.",
+        1 => "\nHumid: use a dehumidifier.",
+        _ => "",
+    };
+    let _ = message.push_str(temperature_tip);
+    let _ = message.push_str(humidity_tip);
+    if zone == (0, 0) {
+        let _ = message.push_str("\nIn range. No action needed.");
+    }
+    message
 }
 
 fn range(value: f32, min: f32, max: f32) -> i8 {
