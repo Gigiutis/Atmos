@@ -1,0 +1,18 @@
+[package]
+name = "atmos"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bme280 = "0.5.1"
+cortex-m-rt = "0.7"
+embassy-embedded-hal = "0.6"
+embassy-executor = "0.10"
+embassy-rp = { version = "0.10", features = ["rp235xa", "time-driver", "critical-section-impl", "executor-thread"] }
+embassy-sync = "0.8"
+embassy-time = "0.5"
+embedded-graphics = "0.8"
+embedded-hal = "1"
+heapless = "0.9"
+panic-halt = "1"
+ssd1306 = "0.10"
