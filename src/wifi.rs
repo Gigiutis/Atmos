@@ -19,6 +19,7 @@ use static_cell::StaticCell;
 use crate::sensor::Reading;
 
 const PORT: u16 = 8765;
+const STARTUP_DELAY: Duration = Duration::from_secs(3);
 const REPORT_INTERVAL: Duration = Duration::from_secs(600);
 
 bind_interrupts!(struct Irqs {
@@ -58,6 +59,7 @@ pub async fn run(
     data_pin: Peri<'static, PIN_24>,
     clock_pin: Peri<'static, PIN_29>,
 ) {
+    let started_at = Instant::now();
     let (Some(ssid), Some(password), Some(host), Some(token)) = (
         option_env!("ATMOS_WIFI_SSID"),
         option_env!("ATMOS_WIFI_PASSWORD"),
@@ -109,7 +111,8 @@ pub async fn run(
     spawner.spawn(net_task(runner).unwrap());
 
     let mut sent = (0, 0);
-    let mut next_report = Instant::now() + REPORT_INTERVAL;
+    let mut next_report = started_at + REPORT_INTERVAL;
+    let mut startup_pending = true;
     loop {
         if !stack.is_link_up() {
             if control
@@ -129,6 +132,9 @@ pub async fn run(
         {
             continue;
         }
+        if startup_pending {
+            Timer::at(started_at + STARTUP_DELAY).await;
+        }
         let (temperature, pressure, humidity) = SAMPLE.wait().await;
         let zone = (
             range(temperature, 25.0, 33.0),
@@ -140,15 +146,23 @@ pub async fn run(
 
         let now = Instant::now();
         let report_due = now >= next_report;
-        if !report_due && zone == sent {
+        if !startup_pending && !report_due && zone == sent {
             continue;
         }
 
-        let message = notification(report_due, zone, temperature, pressure, humidity);
+        let heading = if startup_pending {
+            "Welcome to Atmos\nStart report"
+        } else if report_due {
+            "10-min report"
+        } else {
+            "Range alert"
+        };
+        let message = notification(heading, zone, temperature, pressure, humidity);
         if matches!(
             with_timeout(Duration::from_secs(5), post(stack, ip, token, &message)).await,
             Ok(Ok(()))
         ) {
+            startup_pending = false;
             sent = zone;
             if report_due {
                 // Keep the ten-minute cadence and skip slots missed while offline.
@@ -162,18 +176,13 @@ pub async fn run(
 }
 
 fn notification(
-    report_due: bool,
+    heading: &str,
     zone: (i8, i8),
     temperature: f32,
     pressure: f32,
     humidity: Option<f32>,
 ) -> String<128> {
     let mut message = String::new();
-    let heading = if report_due {
-        "10-min report"
-    } else {
-        "Range alert"
-    };
     let _ = write!(
         message,
         "{heading}\n{temperature:.1} C | {pressure:.1} hPa | "
