@@ -1,0 +1,25 @@
+[package]
+name = "atmos"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bme280 = "0.5.1"
+cortex-m-rt = "0.7"
+embassy-embedded-hal = "0.6"
+embassy-executor = "0.10"
+embassy-rp = { version = "0.10", features = ["rp235xa", "time-driver", "critical-section-impl", "executor-thread"] }
+embassy-sync = "0.8"
+embassy-time = "0.5"
+embedded-graphics = "0.8"
+embedded-hal = "1"
+heapless = "0.9"
+panic-halt = "1"
+ssd1306 = "0.10"
+cyw43 = { version = "0.7", optional = true }
+cyw43-pio = { version = "0.10", optional = true }
+embassy-net = { version = "0.9.1", features = ["dhcpv4", "tcp"], optional = true }
+static_cell = { version = "2.1", optional = true }
+
+[features]
+wifi = ["dep:cyw43", "dep:cyw43-pio", "dep:embassy-net", "dep:static_cell"]
