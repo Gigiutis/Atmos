@@ -3,6 +3,8 @@
 
 mod display;
 mod sensor;
+#[cfg(feature = "wifi")]
+mod wifi;
 
 use core::cell::RefCell;
 
@@ -22,6 +24,14 @@ use sensor::Sensor;
 )]
 async fn main(_spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
+    #[cfg(feature = "wifi")]
+    _spawner.spawn(
+        wifi::run(
+            _spawner, p.PIO0, p.DMA_CH0, p.PIN_23, p.PIN_25, p.PIN_24, p.PIN_29,
+        )
+        .unwrap(),
+    );
+
     let mut config = Config::default();
     config.frequency = 100_000;
     let bus = NoopMutex::new(RefCell::new(I2c::new_blocking(
@@ -45,6 +55,11 @@ async fn main(_spawner: Spawner) {
         })();
         if reading.is_err() {
             sensor = None;
+        }
+
+        #[cfg(feature = "wifi")]
+        if let Ok(ref sample) = reading {
+            wifi::observe(sample);
         }
 
         if !oled_ready {
