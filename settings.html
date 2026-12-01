@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atmos alert settings</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3rem 1rem; background: #eef3ee; color: #152d25; font: 1rem/1.5 system-ui, sans-serif; }
+  main { width: min(100%, 34rem); margin: auto; padding: clamp(1.25rem, 5vw, 2.5rem); border-radius: 1.25rem; background: #fff; box-shadow: 0 16px 45px #152d2517; }
+  h1 { margin: 0 0 .35rem; font-size: clamp(1.65rem, 5vw, 2.3rem); line-height: 1.1; }
+  p { margin: 0 0 1.5rem; color: #456055; }
+  fieldset { margin: 0 0 1.15rem; padding: .75rem 1rem 1rem; border: 1px solid #c9d7ce; border-radius: .75rem; }
+  legend { padding: 0 .3rem; font-weight: 650; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  label { display: grid; gap: .25rem; font-size: .9rem; }
+  input { width: 100%; padding: .55rem .65rem; border: 1px solid #829d90; border-radius: .45rem; color: inherit; font: inherit; }
+  button { padding: .66rem 1rem; border: 0; border-radius: .55rem; background: #1a5945; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+  :focus-visible { outline: 3px solid #287d62; outline-offset: 3px; }
+  output { display: block; margin-top: .75rem; }
+  output:empty { display: none; }
+</style>
+<main>
+  <h1>Atmos alert settings</h1>
+  <p>Set the ranges for phone alerts and tips in your reports.</p>
+  <form method="post" action="/">
+    <input type="hidden" name="token" value="{{token}}">
+    <fieldset>
+      <legend>Temperature (°C)</legend>
+      <div class="fields">
+        <label>Minimum <input name="temp_min" type="number" min="-40" max="85" step="0.1" required value="{{temp_min}}"></label>
+        <label>Maximum <input name="temp_max" type="number" min="-40" max="85" step="0.1" required value="{{temp_max}}"></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Relative humidity (%)</legend>
+      <div class="fields">
+        <label>Minimum <input name="rh_min" type="number" min="0" max="100" step="0.1" required value="{{rh_min}}"></label>
+        <label>Maximum <input name="rh_max" type="number" min="0" max="100" step="0.1" required value="{{rh_max}}"></label>
+      </div>
+    </fieldset>
+    <button type="submit">Save limits</button>
+    <output role="status">{{message}}</output>
+  </form>
+</main>
+</html>

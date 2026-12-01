@@ -31,7 +31,7 @@ Hold **BOOTSEL** while connecting the Pico by USB, then copy `atmos.uf2` to the 
 
 ## Phone notifications
 
-With the optional `wifi` feature, Atmos sends a phone report every 10 minutes with temperature, absolute atmospheric pressure, and relative humidity when supported. Reports suggest turning on the AC above 33 °C, turning on the heater below 25 °C, using a humidifier below 30% RH, or using a dehumidifier above 65% RH. At the limits, readings count as in range. Pressure is reported for reference since local pressure varies with altitude and weather.
+With the optional `wifi` feature, Atmos sends a phone report every 10 minutes with temperature, absolute atmospheric pressure, and relative humidity when supported. With the default limits, reports suggest turning on the AC above 33 °C, turning on the heater below 25 °C, using a humidifier below 30% RH, or using a dehumidifier above 65% RH. At the limits, readings count as in range. Pressure is reported for reference since local pressure varies with altitude and weather.
 
 On each boot, Atmos waits at least three seconds and then sends a welcome and startup report as soon as a sensor reading and the relay are available. If the relay is offline, Atmos retries until the startup report is acknowledged.
 
@@ -56,3 +56,10 @@ py relay.py --bind $env:ATMOS_RELAY_IP
 Flash the new UF2 using BOOTSEL. Keep the UF2 private because it contains your Wi-Fi credentials and the relay key. The relay key travels over the local network, so run the relay on a trusted network and keep port 8765 local. A standard build without `--features wifi` keeps the OLED monitoring independent of the relay.
 
 The CYW43439 radio files in `firmware/` come from [Embassy's CYW43 firmware directory](https://github.com/embassy-rs/embassy/tree/5776522d99fc5f4e5f54f5befcd6d3d606bb9e09/cyw43-firmware) and are distributed under the included binary license.
+
+
+### Adjust alert limits
+
+After starting the updated relay, open **http://127.0.0.1:8766/** in a browser on the Windows PC running it. Enter the minimum and maximum temperature in °C and humidity in percent, then select **Save limits**. The relay saves changes to `atmos-settings.json` beside `relay.py`. Keep that file if you move the relay folder.
+
+Install the updated Pico firmware once with `--features wifi` to enable live settings. The Pico checks for changes about every 10 seconds and keeps the last valid limits if it loses access to the relay. It starts with 25–33 °C and 30–65% RH until it receives the saved settings.

@@ -1,2 +1,6 @@
 /target/
 /atmos.uf2
+
+/atmos-settings.json
+/atmos-settings.tmp
+/__pycache__/

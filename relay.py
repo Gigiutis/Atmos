@@ -4,22 +4,50 @@ import argparse
 import hmac
 import os
 import re
+import struct
+from pathlib import Path
+from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
-def handler(relay_token, topic_url, ntfy_token):
+from settings import SETTINGS_PORT, Settings, settings_handler
+
+
+def handler(relay_token, topic_url, ntfy_token, settings):
     class Relay(BaseHTTPRequestHandler):
         timeout = 5
+
+        def log_request(self, code="-", size="-"):
+            if not (self.command == "GET" and self.path == "/settings" and code == 200):
+                super().log_request(code, size)
+
+        def authorized(self):
+            key = self.headers.get("X-Atmos-Key", "").encode()
+            if not hmac.compare_digest(key, relay_token.encode()):
+                self.send_error(403)
+                return False
+            return True
+
+        def do_GET(self):
+            if self.path != "/settings":
+                self.send_error(404)
+                return
+            if not self.authorized():
+                return
+            body = struct.pack("<4h", *(round(value * 10) for value in settings.read()))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def do_POST(self):
             if self.path != "/alert":
                 self.send_error(404)
                 return
-            key = self.headers.get("X-Atmos-Key", "").encode()
-            if not hmac.compare_digest(key, relay_token.encode()):
-                self.send_error(403)
+            if not self.authorized():
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -65,10 +93,22 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
         parser.error("Set ATMOS_NTFY_TOPIC to the topic name you subscribed to")
     url = "https://ntfy.sh/" + topic
-    relay = handler(token, url, os.environ.get("ATMOS_NTFY_TOKEN"))
-    with ThreadingHTTPServer((args.bind, 8765), relay) as server:
+    settings = Settings(Path(__file__).with_name("atmos-settings.json"))
+    relay = handler(token, url, os.environ.get("ATMOS_NTFY_TOKEN"), settings)
+    with (
+        ThreadingHTTPServer((args.bind, 8765), relay) as server,
+        ThreadingHTTPServer(("127.0.0.1", SETTINGS_PORT), settings_handler(settings)) as page,
+    ):
+        thread = Thread(target=page.serve_forever, daemon=True)
+        thread.start()
         print(f"Atmos relay listening on {args.bind}:8765")
-        server.serve_forever()
+        print(f"Alert settings: http://127.0.0.1:{SETTINGS_PORT}/")
+        try:
+            server.serve_forever()
+        finally:
+            page.shutdown()
+            thread.join()
+
 
 
 if __name__ == "__main__":

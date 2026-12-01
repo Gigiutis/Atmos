@@ -19,6 +19,7 @@ use static_cell::StaticCell;
 use crate::sensor::Reading;
 
 const PORT: u16 = 8765;
+const SETTINGS_INTERVAL: Duration = Duration::from_secs(10);
 const STARTUP_DELAY: Duration = Duration::from_secs(3);
 const REPORT_INTERVAL: Duration = Duration::from_secs(600);
 
@@ -110,6 +111,8 @@ pub async fn run(
     );
     spawner.spawn(net_task(runner).unwrap());
 
+    let mut limits = [25.0, 33.0, 30.0, 65.0];
+    let mut next_settings = started_at;
     let mut sent = (0, 0);
     let mut next_report = started_at + REPORT_INTERVAL;
     let mut startup_pending = true;
@@ -132,13 +135,21 @@ pub async fn run(
         {
             continue;
         }
+        if Instant::now() >= next_settings {
+            if let Ok(Ok(updated)) =
+                with_timeout(Duration::from_secs(2), fetch_limits(stack, ip, token)).await
+            {
+                limits = updated;
+            }
+            next_settings = Instant::now() + SETTINGS_INTERVAL;
+        }
         if startup_pending {
             Timer::at(started_at + STARTUP_DELAY).await;
         }
         let (temperature, pressure, humidity) = SAMPLE.wait().await;
         let zone = (
-            range(temperature, 25.0, 33.0),
-            humidity.map_or(0, |value| range(value, 30.0, 65.0)),
+            range(temperature, limits[0], limits[1]),
+            humidity.map_or(0, |value| range(value, limits[2], limits[3])),
         );
         if zone == (0, 0) {
             sent = zone;
@@ -232,14 +243,7 @@ async fn post(stack: Stack<'_>, ip: Ipv4Address, token: &str, message: &str) -> 
         "POST /alert HTTP/1.1\r\nHost: {ip}:{PORT}\r\nX-Atmos-Key: {token}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{message}",
         message.len(),
     ).map_err(|_| ())?;
-    let mut remaining = request.as_bytes();
-    while !remaining.is_empty() {
-        let count = socket.write(remaining).await.map_err(|_| ())?;
-        if count == 0 {
-            return Err(());
-        }
-        remaining = &remaining[count..];
-    }
+    write_request(&mut socket, request.as_bytes()).await?;
     let mut status = [0; 12];
     let mut seen = 0;
     while seen < status.len() {
@@ -251,6 +255,72 @@ async fn post(stack: Stack<'_>, ip: Ipv4Address, token: &str, message: &str) -> 
     }
     if &status[9..12] == b"204" {
         Ok(())
+    } else {
+        Err(())
+    }
+}
+
+async fn write_request(socket: &mut TcpSocket<'_>, mut bytes: &[u8]) -> Result<(), ()> {
+    while !bytes.is_empty() {
+        let count = socket.write(bytes).await.map_err(|_| ())?;
+        if count == 0 {
+            return Err(());
+        }
+        bytes = &bytes[count..];
+    }
+    Ok(())
+}
+
+async fn fetch_limits(stack: Stack<'_>, ip: Ipv4Address, token: &str) -> Result<[f32; 4], ()> {
+    let mut rx = [0; 256];
+    let mut tx = [0; 256];
+    let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
+    socket.connect((ip, PORT)).await.map_err(|_| ())?;
+    let mut request = String::<192>::new();
+    write!(
+        request,
+        "GET /settings HTTP/1.1\r\nHost: {ip}:{PORT}\r\nX-Atmos-Key: {token}\r\nConnection: close\r\n\r\n",
+    ).map_err(|_| ())?;
+    write_request(&mut socket, request.as_bytes()).await?;
+
+    let mut response = [0; 512];
+    let mut received = 0;
+    while received < response.len() {
+        let count = socket
+            .read(&mut response[received..])
+            .await
+            .map_err(|_| ())?;
+        if count == 0 {
+            break;
+        }
+        received += count;
+        let data = &response[..received];
+        if received >= 12 && &data[9..12] != b"200" {
+            return Err(());
+        }
+        if let Some(end) = data.windows(4).position(|part| part == b"\r\n\r\n") {
+            if let Some(body) = data.get(end + 4..end + 12) {
+                return decode_limits(body);
+            }
+        }
+    }
+    Err(())
+}
+
+fn decode_limits(body: &[u8]) -> Result<[f32; 4], ()> {
+    let mut limits = [0.0; 4];
+    for (limit, pair) in limits.iter_mut().zip(body.chunks_exact(2)) {
+        *limit = f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 10.0;
+    }
+    let [low_t, high_t, low_rh, high_rh] = limits;
+    if -40.0 <= low_t
+        && low_t < high_t
+        && high_t <= 85.0
+        && 0.0 <= low_rh
+        && low_rh < high_rh
+        && high_rh <= 100.0
+    {
+        Ok(limits)
     } else {
         Err(())
     }
